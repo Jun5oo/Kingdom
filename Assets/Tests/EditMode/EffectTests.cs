@@ -167,6 +167,17 @@ namespace Kingdom.Tests
               { type = 'Ignition', operation = function(ctx) ctx:addStatus(ctx.sourceUnitId, { cp = -20 }) end },
             }";
 
+        // 레벨과 기물 타입 조회(§6.4). 모르는 카드는 nil이다.
+        private const string InspectorLua = @"
+            return {
+              { type = 'Ignition',
+                condition = function(ctx)
+                  return ctx:levelOf('fighter') == 1 and ctx:levelOf('unknown') == nil
+                     and ctx:pieceTypeOf('fighter') == 'Pawn' and ctx:pieceTypeOf('unknown') == nil
+                end,
+                operation = function(ctx) ctx:changeAbilityResource(1) end },
+            }";
+
         private GameEngine engine;
 
         [Test]
@@ -582,6 +593,14 @@ namespace Kingdom.Tests
             StringAssert.Contains("공격력", reason);
         }
 
+        [Test]
+        public void ScriptCanReadCardLevelAndPieceType()
+        {
+            StartGame(Place(1, "inspector", 0, 0), Place(2, "fighter", 6, 6));
+
+            Assert.IsTrue(engine.CanActivateEffect(1, 1, 0, out string reason), reason);
+        }
+
         [TestCase("return { { type = 'Continuous', target = function(ctx) return {} end } }", "cp")]
         [TestCase("return { { type = 'Continuous', cp = 1, target = function(ctx) return {} end, operation = function(ctx) end } }", "operation")]
         [TestCase("return { { type = 'Ignition', cp = 1, operation = function(ctx) end } }", "Continuous")]
@@ -595,7 +614,7 @@ namespace Kingdom.Tests
         // 상하좌우 1칸을 이동·공격할 수 있는 CP 10 카드.
         private static string UnitJson(string id, string tag) => $@"{{
             ""id"": ""{id}"", ""name"": ""{id}"", ""tag"": ""{tag}"",
-            ""level"": 1, ""baseCP"": 10, ""baseHP"": 10,
+            ""level"": 1, ""pieceType"": ""Pawn"", ""baseCP"": 10, ""baseHP"": 10,
             ""movement"": {{ ""type"": ""Line"", ""directions"": ""Orthogonal"", ""maxDistance"": 1 }},
             ""attack"": {{ ""directions"": ""Orthogonal"", ""maxDistance"": 1 }}
         }}";
@@ -630,7 +649,8 @@ namespace Kingdom.Tests
                     .Concat(Card("typo", "Normal", TypoLua))
                     .Concat(Card("aura", "Normal", AuraLua))
                     .Concat(Card("weakener", "Normal", WeakenerLua))
-                    .Concat(Card("cursed", "Normal", CursedLua))));
+                    .Concat(Card("cursed", "Normal", CursedLua))
+                    .Concat(Card("inspector", "Normal", InspectorLua))));
             engine = new GameEngine(new GameState(new PlayerState(1), new PlayerState(2)), database);
             Assert.IsTrue(engine.StartGame(placements, out string reason), reason);
         }

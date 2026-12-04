@@ -163,6 +163,54 @@ namespace Refactor
         }
     }
 
+    // 뽑은 본인에게만 공개한다. 상대는 OpponentDrewCard를 받는다(§3).
+    public sealed class CardDrawn : GameEvent
+    {
+        public int PlayerId { get; }
+        public string CardId { get; }
+
+        public CardDrawn(int playerId, string cardId) : base(playerId)
+        {
+            PlayerId = playerId;
+            CardId = cardId;
+        }
+    }
+
+    // 상대가 카드를 뽑았다는 사실만 알린다.
+    public sealed class OpponentDrewCard : GameEvent
+    {
+        public int PlayerId { get; }
+
+        public OpponentDrewCard(int playerId, int opponentId) : base(opponentId)
+        {
+            PlayerId = playerId;
+        }
+    }
+
+    // 손패에서 낸 카드는 모두에게 공개된다.
+    public sealed class CardPlayed : GameEvent
+    {
+        public int PlayerId { get; }
+        public string CardId { get; }
+
+        public CardPlayed(int playerId, string cardId)
+        {
+            PlayerId = playerId;
+            CardId = cardId;
+        }
+    }
+
+    // 킹 위치를 정했다. 위치는 두 플레이어가 모두 정한 뒤 UnitSummoned로 공개한다.
+    public sealed class KingPositionChosen : GameEvent
+    {
+        public int PlayerId { get; }
+
+        public KingPositionChosen(int playerId)
+        {
+            PlayerId = playerId;
+        }
+    }
+
     public sealed class TurnStarted : GameEvent
     {
         public int PlayerId { get; }

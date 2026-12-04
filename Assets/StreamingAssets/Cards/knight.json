@@ -5,6 +5,7 @@
   "race": "Undead",
   "tag": "Normal",
   "level": 2,
+  "pieceType": "Knight",
   "baseCP": 5,
   "baseHP": 15,
   "movement": { "type": "Knight" },

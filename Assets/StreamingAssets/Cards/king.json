@@ -1,0 +1,12 @@
+{
+  "id": "king",
+  "name": "king",
+  "description": "",
+  "race": "Undead",
+  "tag": "King",
+  "level": 1,
+  "baseCP": 5,
+  "baseHP": 20,
+  "movement": { "type": "Line", "directions": "Orthogonal, Diagonal", "maxDistance": 1 },
+  "attack": { "directions": "Orthogonal, Diagonal", "maxDistance": 1 }
+}

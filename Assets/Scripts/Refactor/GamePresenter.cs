@@ -178,7 +178,11 @@ namespace Refactor
                 case StatusAdded:
                 case StatusRemoved:
                 case UnitCPChanged:
-                    // 상태 이상과 수치 변화 표시는 7.5단계에서 붙인다.
+                case CardDrawn:
+                case OpponentDrewCard:
+                case CardPlayed:
+                case KingPositionChosen:
+                    // 상태 이상, 수치 변화, 손패, 킹 배치 표시는 7.5단계에서 붙인다.
                     break;
 
                 default:

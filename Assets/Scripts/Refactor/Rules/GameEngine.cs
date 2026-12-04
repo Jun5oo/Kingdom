@@ -9,6 +9,9 @@ namespace Refactor
     {
         // 턴 시작 시 지급하는 행동 횟수
         public const int ActionsPerTurn = 2;
+        // shortcut: 첫 손패 장수, 턴마다 1장 드로우, 맨 뒷줄 소환은 정해지지 않은 규칙의 임시값이다. 규칙이 정해지면 바꾼다.
+        public const int InitialHandSize = 3;
+        public const string KingCardId = "king";
 
         // 카드 데이터베이스 
         private readonly CardDatabase cardDatabase;
@@ -18,7 +21,6 @@ namespace Refactor
         private readonly CombatResolver combatResolver = new();
         // 상태 변경과 트리거 해결. 게임 내내 하나를 쓴다.
         private readonly Processor processor;
-        private bool isStarted;
 
         // 게임의 정보를 담고 있는 객체 
         public GameState State { get; }
@@ -30,14 +32,52 @@ namespace Refactor
             processor = new Processor(State, this.cardDatabase);
         }
 
-        // 시작 유닛을 배치하고 선공에게 행동을 지급한다. 실패 시 상태를 변경하지 않는다.
-        // shortcut: placements는 손패와 소환이 없어 유닛을 올릴 수단이 없는 동안의 임시 입력이다. 7단계에서 빈 보드와 킹 배치 단계로 시작하도록 바꾼다.
+        // 덱을 섞고 손패를 나눈 뒤 킹 배치 단계로 들어간다. seed가 같으면 같은 판이 나온다.
+        public SubmitResult StartGame(IReadOnlyList<string> firstDeck, IReadOnlyList<string> secondDeck, int seed)
+        {
+            if (firstDeck == null)
+                throw new ArgumentNullException(nameof(firstDeck));
+            if (secondDeck == null)
+                throw new ArgumentNullException(nameof(secondDeck));
+
+            if (State.Phase != GamePhase.NotStarted)
+                return SubmitResult.Fail("이미 시작된 게임입니다.");
+
+            foreach (string cardId in firstDeck.Concat(secondDeck))
+            {
+                if (!cardDatabase.TryGetCard(cardId, out _))
+                    return SubmitResult.Fail($"등록되지 않은 카드입니다: {cardId}");
+            }
+
+            // 킹 카드가 없는 것은 카드 데이터 오류다.
+            if (!cardDatabase.TryGetCard(KingCardId, out _))
+                throw new InvalidOperationException($"킹 카드 정의가 없습니다: {KingCardId}");
+
+            processor.BeginSubmit();
+            int secondId = State.GetOpponentId(State.FirstPlayerId);
+            // shortcut: 시작할 때만 섞으므로 Random을 상태에 두지 않는다. 게임 중에 섞는 효과가 생기면 GameState로 옮긴다.
+            Random random = new(seed);
+            State.Players[State.FirstPlayerId].SetDeck(Shuffle(firstDeck, random));
+            State.Players[secondId].SetDeck(Shuffle(secondDeck, random));
+
+            for (int i = 0; i < InitialHandSize; i++)
+            {
+                processor.Draw(State.FirstPlayerId);
+                processor.Draw(secondId);
+            }
+
+            State.Phase = GamePhase.KingPlacement;
+            return SubmitResult.Ok(processor.TakeEvents());
+        }
+
+        // 킹 배치 없이 유닛을 미리 놓고 바로 선공의 턴으로 시작한다. 실패 시 상태를 변경하지 않는다.
+        // shortcut: 테스트 보드 세팅과, 7.5단계에서 배치 입력이 생기기 전까지의 화면 게임에만 쓴다.
         public bool StartGame(IReadOnlyList<UnitPlacement> placements, out string reason)
         {
             if (placements == null)
                 throw new ArgumentNullException(nameof(placements));
 
-            if (isStarted)
+            if (State.Phase != GamePhase.NotStarted)
             {
                 reason = "이미 시작된 게임입니다.";
                 return false;
@@ -101,7 +141,7 @@ namespace Refactor
             }
 
             State.Players[State.CurrentPlayerId].ActionResource = ActionsPerTurn;
-            isStarted = true;
+            State.Phase = GamePhase.Main;
             reason = string.Empty;
             return true;
         }
@@ -123,6 +163,19 @@ namespace Refactor
                 return commands;
             }
 
+            if (State.Phase == GamePhase.KingPlacement)
+            {
+                int backRow = State.GetBackRow(playerId);
+                for (int x = 0; x < State.Board.Width; x++)
+                {
+                    GridPos position = new(x, backRow);
+                    if (CanPlaceKing(playerId, position, out _))
+                        commands.Add(new PlaceKingCommand(position));
+                }
+
+                return commands;
+            }
+
             if (!CanEndTurn(playerId, out _))
                 return commands;
 
@@ -133,6 +186,7 @@ namespace Refactor
                     AddUnitCommands(playerId, unit.Id, commands);
             }
 
+            AddSummonCommands(playerId, commands);
             return commands;
         }
 
@@ -147,6 +201,8 @@ namespace Refactor
                 EndTurnCommand => SubmitEndTurn(playerId),
                 ActivateEffectCommand activate => SubmitActivateEffect(playerId, activate),
                 ChooseCommand choose => SubmitChoose(playerId, choose),
+                PlaceKingCommand placeKing => SubmitPlaceKing(playerId, placeKing),
+                SummonCommand summon => SubmitSummon(playerId, summon),
                 null => throw new ArgumentNullException(nameof(command)),
                 _ => throw new ArgumentException($"처리할 수 없는 명령입니다: {command.GetType().Name}", nameof(command)),
             };
@@ -154,9 +210,9 @@ namespace Refactor
 
         public bool CanEndTurn(int playerId, out string reason)
         {
-            if (!isStarted)
+            if (State.Phase != GamePhase.Main)
             {
-                reason = "게임이 아직 시작되지 않았습니다.";
+                reason = "턴을 진행하는 단계가 아닙니다.";
                 return false;
             }
 
@@ -371,11 +427,83 @@ namespace Refactor
             return true;
         }
 
+        // 킹 배치 단계에는 차례가 없다. 위치를 아직 정하지 않은 플레이어면 누구든 낼 수 있다.
+        public bool CanPlaceKing(int playerId, GridPos position, out string reason)
+        {
+            if (State.Phase != GamePhase.KingPlacement)
+            {
+                reason = "킹 배치 단계가 아닙니다.";
+                return false;
+            }
+
+            if (!State.Players.ContainsKey(playerId))
+            {
+                reason = "등록되지 않은 플레이어입니다.";
+                return false;
+            }
+
+            if (State.KingPositions.ContainsKey(playerId))
+            {
+                reason = "이미 킹 위치를 정했습니다.";
+                return false;
+            }
+
+            if (position.Y != State.GetBackRow(playerId) || !State.Board.Contains(position.X, position.Y))
+            {
+                reason = "자기 진영 맨 뒷줄에만 킹을 놓을 수 있습니다.";
+                return false;
+            }
+
+            reason = string.Empty;
+            return true;
+        }
+
+        public bool CanSummon(int playerId, int handIndex, GridPos position, out string reason)
+        {
+            // 단계, 선택 대기, 차례 검증을 턴 종료와 함께 쓴다.
+            if (!CanEndTurn(playerId, out reason))
+                return false;
+
+            PlayerState player = State.Players[playerId];
+            if (player.ActionResource <= 0)
+            {
+                reason = "남은 행동 횟수가 없습니다.";
+                return false;
+            }
+
+            if (handIndex < 0 || handIndex >= player.Hand.Count)
+            {
+                reason = "손패에 없는 카드입니다.";
+                return false;
+            }
+
+            if (position.Y != State.GetBackRow(playerId) || !State.Board.Contains(position.X, position.Y))
+            {
+                reason = "자기 진영 맨 뒷줄에만 소환할 수 있습니다.";
+                return false;
+            }
+
+            if (State.Board.GetUnitIdAt(position.X, position.Y).HasValue)
+            {
+                reason = "빈 칸이 아닙니다.";
+                return false;
+            }
+
+            reason = string.Empty;
+            return true;
+        }
+
         // 유닛 행동의 공통 검증만 수행한다. 상태는 변경하지 않는다.
         // 이후 이동/공격 진입점에서 이 검증과 행동별 규칙을 모두 확인한 뒤 실행한다.
         // true는 이동 거리, 비용, 공격 대상까지 유효하다는 뜻이 아니다.
         public bool CanActWithUnit(int requestingPlayerId, int unitId, out string reason)
         {
+            if (State.Phase != GamePhase.Main)
+            {
+                reason = "턴을 진행하는 단계가 아닙니다.";
+                return false;
+            }
+
             if (State.PendingChoice != null)
             {
                 reason = "선택을 기다리는 중입니다.";
@@ -472,19 +600,56 @@ namespace Refactor
             return SubmitResult.Ok(processor.TakeEvents());
         }
 
+        // 두 킹은 위치가 모두 정해진 뒤 선공 것부터 올린다. 유닛 ID가 제출 순서와 상관없이 같도록 하기 위해서다.
+        private SubmitResult SubmitPlaceKing(int playerId, PlaceKingCommand command)
+        {
+            if (!CanPlaceKing(playerId, command.Position, out string reason))
+                return SubmitResult.Fail(reason);
+
+            State.KingPositions[playerId] = command.Position;
+            processor.Raise(new KingPositionChosen(playerId));
+
+            if (State.KingPositions.Count == State.Players.Count)
+            {
+                int firstId = State.FirstPlayerId;
+                int secondId = State.GetOpponentId(firstId);
+                processor.TrySummon(KingCardId, firstId, State.KingPositions[firstId]);
+                processor.TrySummon(KingCardId, secondId, State.KingPositions[secondId]);
+                State.KingPositions.Clear();
+
+                State.Phase = GamePhase.Main;
+                State.CurrentPlayerId = firstId;
+                processor.Raise(new TurnStarted(firstId, State.TurnNumber));
+                processor.ChangeActionResource(firstId, ActionsPerTurn);
+            }
+
+            processor.RunToCompletion();
+            return SubmitResult.Ok(processor.TakeEvents());
+        }
+
+        // 카드를 냄 → 소환 순서(§6.1). 나중에 주문 카드는 소환 대신 효과를 실행한다.
+        private SubmitResult SubmitSummon(int playerId, SummonCommand command)
+        {
+            if (!CanSummon(playerId, command.HandIndex, command.Position, out string reason))
+                return SubmitResult.Fail(reason);
+
+            PlayerState player = State.Players[playerId];
+            string cardId = player.Hand[command.HandIndex];
+            player.RemoveFromHand(command.HandIndex);
+            processor.Raise(new CardPlayed(playerId, cardId));
+            processor.TrySummon(cardId, playerId, command.Position);
+            processor.ChangeActionResource(playerId, -1);
+            processor.RunToCompletion();
+            return SubmitResult.Ok(processor.TakeEvents());
+        }
+
         // 한 플레이어의 차례를 1턴으로 센다. 남은 행동은 이월하지 않는다.
         private SubmitResult SubmitEndTurn(int playerId)
         {
             if (!CanEndTurn(playerId, out string reason))
                 return SubmitResult.Fail(reason);
 
-            PlayerState nextPlayer = null;
-            foreach (PlayerState player in State.Players.Values)
-            {
-                if (player.Id != playerId)
-                    nextPlayer = player;
-            }
-
+            PlayerState nextPlayer = State.Players[State.GetOpponentId(playerId)];
             processor.ChangeActionResource(playerId, -State.Players[playerId].ActionResource);
             State.CurrentPlayerId = nextPlayer.Id;
             State.TurnNumber += 1;
@@ -494,6 +659,7 @@ namespace Refactor
             // 만료 효과가 턴 시작 트리거보다 먼저 큐에 들어간다.
             processor.TickStatuses(nextPlayer.Id);
             processor.Raise(new TurnStarted(nextPlayer.Id, State.TurnNumber));
+            processor.Draw(nextPlayer.Id);
             processor.ChangeActionResource(nextPlayer.Id, ActionsPerTurn - nextPlayer.ActionResource);
             processor.RunToCompletion();
             return SubmitResult.Ok(processor.TakeEvents());
@@ -522,6 +688,33 @@ namespace Refactor
                 if (CanActivateEffect(playerId, unitId, i, out _))
                     commands.Add(new ActivateEffectCommand(unitId, i));
             }
+        }
+
+        private void AddSummonCommands(int playerId, List<GameCommand> commands)
+        {
+            int backRow = State.GetBackRow(playerId);
+            for (int handIndex = 0; handIndex < State.Players[playerId].Hand.Count; handIndex++)
+            {
+                for (int x = 0; x < State.Board.Width; x++)
+                {
+                    GridPos position = new(x, backRow);
+                    if (CanSummon(playerId, handIndex, position, out _))
+                        commands.Add(new SummonCommand(handIndex, position));
+                }
+            }
+        }
+
+        // Fisher–Yates 섞기. 원본 목록은 바꾸지 않는다.
+        private static List<string> Shuffle(IReadOnlyList<string> cardIds, Random random)
+        {
+            List<string> shuffled = new(cardIds);
+            for (int i = shuffled.Count - 1; i > 0; i--)
+            {
+                int j = random.Next(i + 1);
+                (shuffled[i], shuffled[j]) = (shuffled[j], shuffled[i]);
+            }
+
+            return shuffled;
         }
     }
 }

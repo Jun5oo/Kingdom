@@ -210,6 +210,16 @@ namespace Refactor
             return true;
         }
 
+        // shortcut: 덱이 비면 아무 일도 없다. 탈진 규칙을 정하면 바꾼다.
+        public void Draw(int playerId)
+        {
+            if (!state.Players[playerId].TryDraw(out string cardId))
+                return;
+
+            Raise(new CardDrawn(playerId, cardId));
+            Raise(new OpponentDrewCard(playerId, state.GetOpponentId(playerId)));
+        }
+
         public void ChangeAbilityResource(int playerId, int delta)
         {
             PlayerState player = state.Players[playerId];
@@ -382,11 +392,15 @@ namespace Refactor
         private EffectContext CreateContext(PendingEffect pending)
             => new EffectContext(state, cards, this, pending.SourceUnitId, pending.SourceCardId, pending.OwnerId, pending.TriggerEvent);
 
+        // 릴리스와 사망이 모두 지나가는 지점. 떠난 유닛의 카드는 주인의 묘지로 간다.
+        // shortcut: 킹과 토큰(무덤 등)도 묘지에 넣는다. 묘지를 읽는 효과가 생기면 넣을 카드를 정한다.
         private GridPos RemoveUnit(int unitId)
         {
+            UnitState unit = state.Units[unitId];
             if (!state.Board.TryGetPosition(unitId, out int x, out int y) || !state.TryRemoveUnit(unitId))
                 throw new InvalidOperationException($"유닛을 보드에서 제거할 수 없습니다: {unitId}");
 
+            state.Players[unit.OwnerId].AddToGraveyard(unit.CardDefinitionId);
             return new GridPos(x, y);
         }
 

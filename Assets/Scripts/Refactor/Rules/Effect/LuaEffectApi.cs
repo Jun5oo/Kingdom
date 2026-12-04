@@ -56,6 +56,14 @@ namespace Refactor
         public string TagOf(string cardId)
             => context.Cards.TryGetCard(cardId, out CardDefinition card) ? card.Tag.ToString() : null;
 
+        // 카드의 레벨. 모르는 카드면 nil.
+        public DynValue LevelOf(string cardId)
+            => context.Cards.TryGetCard(cardId, out CardDefinition card) ? DynValue.NewNumber(card.Level) : DynValue.Nil;
+
+        // 카드의 기물 타입("Knight" 등). 기물 타입이 없거나 모르는 카드면 nil.
+        public string PieceTypeOf(string cardId)
+            => context.Cards.TryGetCard(cardId, out CardDefinition card) ? card.PieceType?.ToString() : null;
+
         // 보드 위에서 주인("Self", "Opponent", "Any")과 분류가 맞는 유닛 ID 목록. tag가 nil이면 분류를 보지 않는다.
         public Table FindUnits(string owner, string tag)
         {

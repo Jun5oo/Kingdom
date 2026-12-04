@@ -5,6 +5,7 @@
   "race": "Undead",
   "tag": "Normal",
   "level": 1,
+  "pieceType": "Pawn",
   "baseCP": 10,
   "baseHP": 10,
   "movement": { "type": "Line", "directions": "Orthogonal", "maxDistance": 1 },

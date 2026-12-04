@@ -49,6 +49,30 @@ namespace Refactor
         }
     }
 
+    // 킹 배치 단계에서 두 플레이어가 순서 없이 낸다.
+    public sealed class PlaceKingCommand : GameCommand
+    {
+        public GridPos Position { get; }
+
+        public PlaceKingCommand(GridPos position)
+        {
+            Position = position;
+        }
+    }
+
+    // HandIndex는 손패 목록에서의 위치다.
+    public sealed class SummonCommand : GameCommand
+    {
+        public int HandIndex { get; }
+        public GridPos Position { get; }
+
+        public SummonCommand(int handIndex, GridPos position)
+        {
+            HandIndex = handIndex;
+            Position = position;
+        }
+    }
+
     // 선택 대기(GameState.PendingChoice)에 대한 응답.
     public sealed class ChooseCommand : GameCommand
     {

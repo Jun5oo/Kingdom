@@ -12,7 +12,11 @@ namespace Refactor
         // 트리거 순서(§4.2)의 기준이므로 생성 순으로만 증가하고 재사용하지 않는다.
         private int nextUnitId = 1;
         private int nextStatusId = 1;
+        private readonly int secondPlayerId;
 
+        public GamePhase Phase { get; internal set; } = GamePhase.NotStarted;
+        // 진영(맨 뒷줄)을 정하는 기준. CurrentPlayerId는 턴마다 바뀌므로 따로 둔다.
+        public int FirstPlayerId { get; }
         public int CurrentPlayerId { get; internal set; }
         public int TurnNumber { get; internal set; } = 1;
 
@@ -33,6 +37,8 @@ namespace Refactor
         internal Dictionary<int, int> PendingDestroy { get; } = new();
         // 선택 대기로 멈춘 효과. 비용은 이미 지불했다.
         internal PendingEffect? ChoosingEffect { get; set; }
+        // 킹 배치 단계에서 정한 위치. 두 플레이어가 모두 정하면 함께 보드에 올리고 비운다.
+        internal Dictionary<int, GridPos> KingPositions { get; } = new();
 
         // 항상 2인 게임이므로 생성 시 두 플레이어를 받는다. firstPlayer가 선공이다.
         public GameState(PlayerState firstPlayer, PlayerState secondPlayer,
@@ -47,12 +53,18 @@ namespace Refactor
 
             players.Add(firstPlayer.Id, firstPlayer);
             players.Add(secondPlayer.Id, secondPlayer);
+            FirstPlayerId = firstPlayer.Id;
+            secondPlayerId = secondPlayer.Id;
             CurrentPlayerId = firstPlayer.Id;
 
             Board = new BoardState(boardWidth, boardHeight);
             Players = new ReadOnlyDictionary<int, PlayerState>(players);
             Units = new ReadOnlyDictionary<int, UnitState>(units);
         }
+
+        public int GetOpponentId(int playerId) => playerId == FirstPlayerId ? secondPlayerId : FirstPlayerId;
+
+        public int GetBackRow(int playerId) => playerId == FirstPlayerId ? 0 : Board.Height - 1;
 
         // 상태의 기본 제약만 검사한다. 소환 비용/범위는 행동 처리기가 검사한다.
         // 실패할 때는 유닛 목록과 보드를 모두 변경하지 않는다.

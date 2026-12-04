@@ -14,6 +14,8 @@ namespace Refactor
 
         // 기물 등급(폰 1, 비숍·룩·나이트 2, 퀸 3). 합성이 없으므로 카드마다 고정이다.
         [JsonProperty(Required = Required.Always)] public int Level { get; private set; }
+        // 킹과 무덤 같은 토큰은 덱에 들어가지 않으므로 기물 타입이 없다.
+        [JsonProperty] public PieceType? PieceType { get; private set; }
         [JsonProperty(Required = Required.Always)] public int BaseCP { get; private set; }
         [JsonProperty(Required = Required.Always)] public int BaseHP { get; private set; }
         [JsonProperty(Required = Required.Always)] public MovementRule Movement { get; private set; }
