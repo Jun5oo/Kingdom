@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Refactor
 {
@@ -58,10 +59,17 @@ namespace Refactor
 
         // 큐를 모두 처리한 뒤 사망자를 한꺼번에 처리한다. 사망 트리거가 생기면 반복한다(§4.3, 하스스톤식).
         // 선택 대기가 생기면 멈추고, 선택 응답을 받은 Submit에서 다시 부른다.
+        // 킹이 죽은 사망 일괄 처리가 끝나면 남은 해결을 버리고 게임을 끝낸다.
         public void RunToCompletion()
         {
             for (int step = 0; step < MaxResolveSteps; step++)
             {
+                if (state.KingLostPlayers.Count > 0)
+                {
+                    EndGame();
+                    return;
+                }
+
                 if (state.PendingChoice != null)
                     return;
 
@@ -240,6 +248,10 @@ namespace Refactor
         {
             events.Add(gameEvent);
 
+            // 사망 일괄 처리와 릴리스가 모두 여기를 지나므로 킹의 죽음을 한 곳에서 잡는다.
+            if (gameEvent is UnitDied died && died.CardId == GameEngine.KingCardId)
+                state.KingLostPlayers.Add(died.OwnerId);
+
             EventTrigger trigger = gameEvent switch
             {
                 UnitDied => EventTrigger.OnUnitDead,
@@ -320,6 +332,23 @@ namespace Refactor
             }
 
             effect.Execute(context);
+        }
+
+        // 같은 배치에서 두 킹이 죽었으면 무승부다. 이후 명령은 단계 검사에서 막힌다.
+        private void EndGame()
+        {
+            state.TriggerQueue.Clear();
+            state.PendingChoice = null;
+            state.ChoosingEffect = null;
+            state.LastDamageSource.Clear();
+            state.PendingDestroy.Clear();
+
+            state.WinnerId = state.KingLostPlayers.Count == 1
+                ? state.GetOpponentId(state.KingLostPlayers.Single())
+                : (int?)null;
+            state.KingLostPlayers.Clear();
+            state.Phase = GamePhase.GameOver;
+            Raise(new GameEnded(state.WinnerId));
         }
 
         // 피해를 막거나 줄이는 키워드. 적용 순서가 결과를 바꾸므로 순서를 여기서 고정한다(§5.3).

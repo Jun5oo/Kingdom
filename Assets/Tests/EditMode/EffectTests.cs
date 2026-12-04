@@ -167,6 +167,15 @@ namespace Kingdom.Tests
               { type = 'Ignition', operation = function(ctx) ctx:addStatus(ctx.sourceUnitId, { cp = -20 }) end },
             }";
 
+        // 보드의 모든 킹을 파괴한다. 같은 배치에서 두 킹이 죽으면 무승부인지 확인한다.
+        private const string RegicideLua = @"
+            return {
+              { type = 'Ignition',
+                operation = function(ctx)
+                  for _, id in ipairs(ctx:findUnits('Any', 'King')) do ctx:destroy(id) end
+                end },
+            }";
+
         // 레벨과 기물 타입 조회(§6.4). 모르는 카드는 nil이다.
         private const string InspectorLua = @"
             return {
@@ -594,6 +603,18 @@ namespace Kingdom.Tests
         }
 
         [Test]
+        public void BothKingsDyingTogetherIsDraw()
+        {
+            StartGame(Place(1, "regicide", 0, 0), Place(1, "king", 3, 0), Place(2, "king", 3, 6));
+
+            SubmitResult result = engine.Submit(1, new ActivateEffectCommand(1, 0));
+
+            Assert.IsTrue(result.Succeeded, result.Reason);
+            Assert.IsNull(result.Events.OfType<GameEnded>().Single().WinnerId);
+            Assert.AreEqual(GamePhase.GameOver, engine.State.Phase);
+        }
+
+        [Test]
         public void ScriptCanReadCardLevelAndPieceType()
         {
             StartGame(Place(1, "inspector", 0, 0), Place(2, "fighter", 6, 6));
@@ -650,7 +671,9 @@ namespace Kingdom.Tests
                     .Concat(Card("aura", "Normal", AuraLua))
                     .Concat(Card("weakener", "Normal", WeakenerLua))
                     .Concat(Card("cursed", "Normal", CursedLua))
-                    .Concat(Card("inspector", "Normal", InspectorLua))));
+                    .Concat(Card("inspector", "Normal", InspectorLua))
+                    .Concat(Card("regicide", "Normal", RegicideLua))
+                    .Concat(Card(GameEngine.KingCardId, "King"))));
             engine = new GameEngine(new GameState(new PlayerState(1), new PlayerState(2)), database);
             Assert.IsTrue(engine.StartGame(placements, out string reason), reason);
         }

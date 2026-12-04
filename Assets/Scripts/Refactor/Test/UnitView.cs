@@ -13,6 +13,8 @@ namespace Refactor
 
         private int cp;
         private int maxHP;
+        private int currentHP;
+        private string statusText = string.Empty;
 
         public int UnitId { get; private set; }
         public int OwnerId { get; private set; }
@@ -39,8 +41,29 @@ namespace Refactor
 
         public void SetHP(int currentHP)
         {
-            // 기존 프리팹의 능력치 텍스트에 함께 표시한다.
-            cpText.text = $"CP {cp}\nHP {currentHP}/{maxHP}";
+            this.currentHP = currentHP;
+            Refresh();
+        }
+
+        public void SetCP(int cp)
+        {
+            this.cp = cp;
+            Refresh();
+        }
+
+        // 붙은 상태 이상 이름 목록. 비어 있으면 표시하지 않는다.
+        public void SetStatuses(string statusText)
+        {
+            this.statusText = statusText;
+            Refresh();
+        }
+
+        // 기존 프리팹의 능력치 텍스트 하나에 모두 표시한다.
+        private void Refresh()
+        {
+            cpText.text = string.IsNullOrEmpty(statusText)
+                ? $"CP {cp}\nHP {currentHP}/{maxHP}"
+                : $"CP {cp}\nHP {currentHP}/{maxHP}\n{statusText}";
         }
     }
 }

@@ -71,7 +71,7 @@ namespace Refactor
         }
 
         // 킹 배치 없이 유닛을 미리 놓고 바로 선공의 턴으로 시작한다. 실패 시 상태를 변경하지 않는다.
-        // shortcut: 테스트 보드 세팅과, 7.5단계에서 배치 입력이 생기기 전까지의 화면 게임에만 쓴다.
+        // 테스트에서 보드를 바로 세팅할 때만 쓴다. 실제 게임은 덱으로 시작하는 StartGame을 쓴다.
         public bool StartGame(IReadOnlyList<UnitPlacement> placements, out string reason)
         {
             if (placements == null)
@@ -636,7 +636,7 @@ namespace Refactor
             PlayerState player = State.Players[playerId];
             string cardId = player.Hand[command.HandIndex];
             player.RemoveFromHand(command.HandIndex);
-            processor.Raise(new CardPlayed(playerId, cardId));
+            processor.Raise(new CardPlayed(playerId, command.HandIndex, cardId));
             processor.TrySummon(cardId, playerId, command.Position);
             processor.ChangeActionResource(playerId, -1);
             processor.RunToCompletion();

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace Refactor
@@ -10,6 +11,10 @@ namespace Refactor
         private readonly Dictionary<int, UnitView> unitViews = new();
         private readonly Dictionary<int, GridPos> unitPositions = new();
         private readonly Dictionary<int, int> abilityResources = new();
+        // 플레이어별 손패 카드 ID. 엔진의 손패와 순서가 같다.
+        private readonly Dictionary<int, List<string>> hands = new();
+        // 유닛 ID → 상태 이상 ID → 표시 이름.
+        private readonly Dictionary<int, Dictionary<int, string>> unitStatuses = new();
 
         private IReadOnlyList<GameCommand> availableCommands = Array.Empty<GameCommand>();
 
@@ -19,9 +24,12 @@ namespace Refactor
         private UnitView unitPrefab;
 
         private int? selectedUnitId;
+        private int? selectedHandIndex;
+        // 핫시트라 한 화면에서 두 플레이어가 번갈아 조작한다. 지금 조작하는 플레이어다.
         private int currentPlayerId;
         private int turnNumber;
         private int remainingActions;
+        private bool isGameOver;
         private string status = string.Empty;
 
         // 임시 HUD. 별도 HUD View를 만들면 옮긴다.
@@ -37,6 +45,8 @@ namespace Refactor
             if (GUILayout.Button("턴 종료"))
                 SubmitCommand(new EndTurnCommand());
             GUILayout.EndArea();
+
+            DrawHand();
         }
 
         private void OnDestroy()
@@ -70,13 +80,19 @@ namespace Refactor
             }
 
             foreach (PlayerState player in state.Players.Values)
+            {
                 abilityResources[player.Id] = player.AbilityResource;
+                hands[player.Id] = new List<string>(player.Hand);
+            }
 
             currentPlayerId = state.CurrentPlayerId;
             turnNumber = state.TurnNumber;
             remainingActions = state.Players[currentPlayerId].ActionResource;
             availableCommands = engine.GetAvailableCommands(currentPlayerId);
-            status = $"플레이어 {currentPlayerId}의 유닛을 선택해주세요.";
+            status = state.Phase == GamePhase.KingPlacement
+                ? KingPlacementMessage(currentPlayerId)
+                : $"플레이어 {currentPlayerId}의 유닛을 선택해주세요.";
+            RefreshHighlights();
         }
 
         private void OnCellClicked(int x, int y)
@@ -84,25 +100,64 @@ namespace Refactor
             if (!isActiveAndEnabled)
                 return;
 
+            GridPos cell = new(x, y);
+            if (availableCommands.Any(command => command is PlaceKingCommand))
+            {
+                SubmitCommand(new PlaceKingCommand(cell));
+                return;
+            }
+
             int? occupant = FindUnitAt(x, y);
             if (occupant.HasValue && unitViews[occupant.Value].OwnerId == currentPlayerId)
             {
+                selectedHandIndex = null;
                 selectedUnitId = selectedUnitId == occupant ? null : occupant;
                 status = selectedUnitId.HasValue ? "빈칸은 이동, 적 유닛은 공격입니다." : "선택을 해제했습니다.";
                 RefreshHighlights();
                 return;
             }
 
+            if (selectedHandIndex.HasValue)
+            {
+                SubmitCommand(new SummonCommand(selectedHandIndex.Value, cell));
+                return;
+            }
+
             if (!selectedUnitId.HasValue)
             {
-                status = "먼저 아군 유닛을 선택해주세요.";
+                status = "먼저 아군 유닛이나 손패를 선택해주세요.";
                 return;
             }
 
             if (occupant.HasValue)
                 SubmitCommand(new AttackCommand(selectedUnitId.Value, occupant.Value));
             else
-                SubmitCommand(new MoveCommand(selectedUnitId.Value, new GridPos(x, y)));
+                SubmitCommand(new MoveCommand(selectedUnitId.Value, cell));
+        }
+
+        // 지금 조작하는 플레이어의 손패만 보여준다. 상대 손패는 장수만 보인다.
+        private void DrawHand()
+        {
+            List<string> hand = hands[currentPlayerId];
+            GUILayout.BeginArea(new Rect(12, Screen.height - 96, Screen.width - 24, 84), GUI.skin.box);
+            GUILayout.Label($"플레이어 {currentPlayerId}의 손패 · 상대 손패 {hands[GetOpponentId(currentPlayerId)].Count}장");
+            GUILayout.BeginHorizontal();
+            for (int i = 0; i < hand.Count; i++)
+            {
+                string label = GetCardName(hand[i]);
+                if (GUILayout.Button(selectedHandIndex == i ? $"[{label}]" : label, GUILayout.Width(100)))
+                    SelectHandCard(i);
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.EndArea();
+        }
+
+        private void SelectHandCard(int handIndex)
+        {
+            selectedUnitId = null;
+            selectedHandIndex = selectedHandIndex == handIndex ? null : handIndex;
+            status = selectedHandIndex.HasValue ? "소환할 칸을 선택해주세요." : "선택을 해제했습니다.";
+            RefreshHighlights();
         }
 
         private void SubmitCommand(GameCommand command)
@@ -114,10 +169,12 @@ namespace Refactor
                 return;
             }
 
+            // 손패 위치는 소환으로 바뀌므로 선택을 유지하지 않는다.
+            selectedHandIndex = null;
             foreach (GameEvent gameEvent in result.Events)
                 Play(gameEvent);
 
-            if (remainingActions == 0)
+            if (remainingActions == 0 && !isGameOver && command is MoveCommand or AttackCommand or SummonCommand)
             {
                 status = command is MoveCommand
                     ? "행동을 모두 사용했습니다. 턴 종료 버튼을 눌러주세요."
@@ -151,11 +208,33 @@ namespace Refactor
                     Destroy(view.gameObject);
                     unitViews.Remove(died.UnitId);
                     unitPositions.Remove(died.UnitId);
+                    unitStatuses.Remove(died.UnitId);
+                    if (selectedUnitId == died.UnitId)
+                        selectedUnitId = null;
                     break;
 
                 case UnitSummoned summoned:
                     CreateUnitView(summoned.UnitId, summoned.OwnerId, summoned.CardId, summoned.Position,
                         summoned.CP, summoned.HP, summoned.HP);
+                    break;
+
+                case UnitCPChanged cpChanged:
+                    unitViews[cpChanged.UnitId].SetCP(cpChanged.CP);
+                    break;
+
+                case StatusAdded added:
+                    if (!unitStatuses.TryGetValue(added.UnitId, out Dictionary<int, string> statuses))
+                        unitStatuses[added.UnitId] = statuses = new Dictionary<int, string>();
+                    statuses[added.StatusId] = added.Type.HasValue ? added.Type.Value.ToString() : GetCardName(added.SourceCardId);
+                    unitViews[added.UnitId].SetStatuses(string.Join(", ", statuses.Values));
+                    break;
+
+                case StatusRemoved removed:
+                    if (unitStatuses.TryGetValue(removed.UnitId, out Dictionary<int, string> remaining))
+                    {
+                        remaining.Remove(removed.StatusId);
+                        unitViews[removed.UnitId].SetStatuses(string.Join(", ", remaining.Values));
+                    }
                     break;
 
                 case ActionResourceChanged changed:
@@ -168,21 +247,38 @@ namespace Refactor
                     abilityResources[ability.PlayerId] = ability.Remaining;
                     break;
 
+                case CardDrawn drawn:
+                    hands[drawn.PlayerId].Add(drawn.CardId);
+                    break;
+
+                case OpponentDrewCard:
+                    // 핫시트는 두 플레이어의 CardDrawn을 모두 받으므로 장수를 따로 세지 않는다.
+                    // 네트워크 클라이언트(9단계)는 상대 CardDrawn을 받지 못하므로 이 이벤트로 센다.
+                    break;
+
+                case CardPlayed played:
+                    hands[played.PlayerId].RemoveAt(played.HandIndex);
+                    status = $"{GetCardName(played.CardId)}을(를) 소환했습니다.";
+                    break;
+
+                case KingPositionChosen chosen:
+                    // 위치를 정한 플레이어 다음은 상대가 고른다. 둘 다 정하면 TurnStarted가 선공으로 바꾼다.
+                    currentPlayerId = GetOpponentId(chosen.PlayerId);
+                    status = KingPlacementMessage(currentPlayerId);
+                    break;
+
                 case TurnStarted started:
                     currentPlayerId = started.PlayerId;
                     turnNumber = started.TurnNumber;
                     selectedUnitId = null;
+                    selectedHandIndex = null;
                     status = $"플레이어 {started.PlayerId}의 턴입니다.";
                     break;
 
-                case StatusAdded:
-                case StatusRemoved:
-                case UnitCPChanged:
-                case CardDrawn:
-                case OpponentDrewCard:
-                case CardPlayed:
-                case KingPositionChosen:
-                    // 상태 이상, 수치 변화, 손패, 킹 배치 표시는 7.5단계에서 붙인다.
+                case GameEnded ended:
+                    isGameOver = true;
+                    selectedUnitId = null;
+                    status = ended.WinnerId.HasValue ? $"플레이어 {ended.WinnerId}의 승리입니다." : "무승부입니다.";
                     break;
 
                 default:
@@ -193,24 +289,33 @@ namespace Refactor
         private void RefreshHighlights()
         {
             boardView.ClearHighlights();
-            if (!selectedUnitId.HasValue)
-                return;
-
-            int unitId = selectedUnitId.Value;
             foreach (GameCommand command in availableCommands)
             {
-                if (command is MoveCommand move && move.UnitId == unitId)
+                switch (command)
                 {
-                    boardView.HighlightCell(move.Target.X, move.Target.Y, CellHighlight.Move);
-                }
-                else if (command is AttackCommand attack && attack.AttackerId == unitId)
-                {
-                    GridPos target = unitPositions[attack.DefenderId];
-                    boardView.HighlightCell(target.X, target.Y, CellHighlight.Attack);
+                    case PlaceKingCommand place:
+                        boardView.HighlightCell(place.Position.X, place.Position.Y, CellHighlight.Move);
+                        break;
+
+                    case SummonCommand summon when summon.HandIndex == selectedHandIndex:
+                        boardView.HighlightCell(summon.Position.X, summon.Position.Y, CellHighlight.Move);
+                        break;
+
+                    case MoveCommand move when move.UnitId == selectedUnitId:
+                        boardView.HighlightCell(move.Target.X, move.Target.Y, CellHighlight.Move);
+                        break;
+
+                    case AttackCommand attack when attack.AttackerId == selectedUnitId:
+                        GridPos target = unitPositions[attack.DefenderId];
+                        boardView.HighlightCell(target.X, target.Y, CellHighlight.Attack);
+                        break;
                 }
             }
 
-            GridPos selected = unitPositions[unitId];
+            if (!selectedUnitId.HasValue)
+                return;
+
+            GridPos selected = unitPositions[selectedUnitId.Value];
             boardView.HighlightCell(selected.X, selected.Y, CellHighlight.Selected);
         }
 
@@ -236,5 +341,14 @@ namespace Refactor
 
             return null;
         }
+
+        // 2인 게임이므로 손패를 가진 다른 플레이어가 상대다.
+        private int GetOpponentId(int playerId) => hands.Keys.First(id => id != playerId);
+
+        private string GetCardName(string cardId)
+            => database.TryGetCard(cardId, out CardDefinition card) ? card.CardName : cardId;
+
+        private static string KingPlacementMessage(int playerId)
+            => $"플레이어 {playerId}: 킹을 놓을 맨 뒷줄 칸을 선택해주세요.";
     }
 }

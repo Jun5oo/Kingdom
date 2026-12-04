@@ -219,6 +219,25 @@ namespace Kingdom.Tests
             Assert.AreEqual(new[] { "fighter" }, engine.State.Players[2].Graveyard);
         }
 
+        [Test]
+        public void KillingKingEndsGame()
+        {
+            // 킹(HP 20)을 CP 10으로 두 번 공격한다.
+            StartGame(new UnitPlacement(1, "fighter", new GridPos(2, 0)),
+                new UnitPlacement(2, GameEngine.KingCardId, new GridPos(2, 1)));
+
+            Assert.IsTrue(engine.Submit(1, new AttackCommand(1, 2)).Succeeded);
+            SubmitResult result = engine.Submit(1, new AttackCommand(1, 2));
+
+            Assert.IsTrue(result.Succeeded, result.Reason);
+            Assert.AreEqual(1, result.Events.OfType<GameEnded>().Single().WinnerId);
+            Assert.AreEqual(GamePhase.GameOver, engine.State.Phase);
+            Assert.AreEqual(1, engine.State.WinnerId);
+            Assert.IsEmpty(engine.GetAvailableCommands(1));
+            Assert.IsEmpty(engine.GetAvailableCommands(2));
+            Assert.IsFalse(engine.Submit(1, new EndTurnCommand()).Succeeded);
+        }
+
         private SubmitResult StartWithDecks()
         {
             CreateEngine();

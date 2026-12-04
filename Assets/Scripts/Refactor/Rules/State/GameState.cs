@@ -19,6 +19,8 @@ namespace Refactor
         public int FirstPlayerId { get; }
         public int CurrentPlayerId { get; internal set; }
         public int TurnNumber { get; internal set; } = 1;
+        // GameOver일 때만 의미가 있다. null이면 무승부다.
+        public int? WinnerId { get; internal set; }
 
         // 외부에서는 목록을 조회만 한다. 등록/제거는 아래 메서드를 거친다.
         public IReadOnlyDictionary<int, PlayerState> Players { get; }
@@ -39,6 +41,8 @@ namespace Refactor
         internal PendingEffect? ChoosingEffect { get; set; }
         // 킹 배치 단계에서 정한 위치. 두 플레이어가 모두 정하면 함께 보드에 올리고 비운다.
         internal Dictionary<int, GridPos> KingPositions { get; } = new();
+        // 이번 해결 중 킹을 잃은 플레이어. 사망 일괄 처리가 끝나면 게임 종료를 판정한다.
+        internal HashSet<int> KingLostPlayers { get; } = new();
 
         // 항상 2인 게임이므로 생성 시 두 플레이어를 받는다. firstPlayer가 선공이다.
         public GameState(PlayerState firstPlayer, PlayerState secondPlayer,

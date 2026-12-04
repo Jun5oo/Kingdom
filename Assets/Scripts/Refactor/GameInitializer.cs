@@ -15,20 +15,10 @@ namespace Refactor
         [SerializeField] private BoardView boardView;
         [SerializeField] private UnitView unitPrefab;
         [SerializeField] private GamePresenter presenter;
-        [SerializeField] private List<PlacementEntry> initialUnits = new();
-
-        // 규칙 코드의 UnitPlacement는 Unity 직렬화를 쓰지 않으므로, 인스펙터 입력용 구조체를 따로 둔다.
-        // shortcut: UnitPlacement와 같은 임시 시작 배치 입력이다. 7.5단계에서 킹 배치 입력이 생기면 initialUnits와 함께 삭제한다.
-        [Serializable]
-        private struct PlacementEntry
-        {
-            [SerializeField] private int ownerId;
-            [SerializeField] private string cardId;
-            [SerializeField] private Vector2Int position;
-
-            public UnitPlacement ToPlacement() =>
-                new UnitPlacement(ownerId, cardId, new GridPos(position.x, position.y));
-        }
+        // 카드 ID 목록. 기본값은 폰 8장, 나이트 2장이다.
+        // shortcut: 덱빌딩 화면이 없어 인스펙터에서 정한다. 덱빌딩(10.3)이 생기면 그 결과를 받는다.
+        [SerializeField] private List<string> firstDeck = CreateDefaultDeck();
+        [SerializeField] private List<string> secondDeck = CreateDefaultDeck();
 
         private void Start()
         {
@@ -41,14 +31,24 @@ namespace Refactor
             GameState state = new(new PlayerState(FirstPlayerId), new PlayerState(SecondPlayerId));
 
             GameEngine engine = new(state, database);
-            List<UnitPlacement> placements = initialUnits.ConvertAll(entry => entry.ToPlacement());
-            if (!engine.StartGame(placements, out string reason))
+            SubmitResult result = engine.StartGame(firstDeck, secondDeck, Environment.TickCount);
+            if (!result.Succeeded)
             {
-                Debug.LogError(reason, this);
+                Debug.LogError(result.Reason, this);
                 return;
             }
 
             presenter.Initialize(engine, database, boardView, unitPrefab);
+        }
+
+        private static List<string> CreateDefaultDeck()
+        {
+            List<string> deck = new();
+            for (int i = 0; i < 8; i++)
+                deck.Add("1");
+            deck.Add("2");
+            deck.Add("2");
+            return deck;
         }
 
         private bool IsSceneConfigured()

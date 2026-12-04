@@ -191,11 +191,14 @@ namespace Refactor
     public sealed class CardPlayed : GameEvent
     {
         public int PlayerId { get; }
+        // 같은 카드가 여러 장이어도 화면이 손패 순서를 엔진과 맞출 수 있게 위치를 함께 보낸다.
+        public int HandIndex { get; }
         public string CardId { get; }
 
-        public CardPlayed(int playerId, string cardId)
+        public CardPlayed(int playerId, int handIndex, string cardId)
         {
             PlayerId = playerId;
+            HandIndex = handIndex;
             CardId = cardId;
         }
     }
@@ -208,6 +211,17 @@ namespace Refactor
         public KingPositionChosen(int playerId)
         {
             PlayerId = playerId;
+        }
+    }
+
+    // 게임이 끝났다. WinnerId가 null이면 무승부다.
+    public sealed class GameEnded : GameEvent
+    {
+        public int? WinnerId { get; }
+
+        public GameEnded(int? winnerId)
+        {
+            WinnerId = winnerId;
         }
     }
 

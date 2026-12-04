@@ -6,5 +6,6 @@ namespace Refactor
         NotStarted,
         KingPlacement,
         Main,
+        GameOver,
     }
 }
